@@ -18,9 +18,9 @@ no extra runtime dependencies.
 
 - Adds a status-bar item (bottom right) showing the active backend:
   - `✨ Claude: Official` — using your normal Anthropic login.
-  - `🌐 Claude: DeepSeek` — using the DeepSeek Anthropic-compatible API.
-- One click opens a **QuickPick** to switch backend, set your API key, or open
-  the extension's settings.
+  - `🌐 Claude: DeepSeek · ¥16.70` — using the DeepSeek Anthropic-compatible API, with live balance from `GET /user/balance` (hover for breakdown & spent today).
+- One click opens a **QuickPick** to switch backend, refresh your DeepSeek balance, set your API key, or open the extension's settings.
+- Live DeepSeek balance polling (only in DeepSeek mode) using your existing `DEEPSEEK_API_KEY`, with local daily spend tracking (handles mid-day top-ups).
 - Writes **only the keys it manages** into `claudeCode.environmentVariables`;
   any other custom env vars you added are left untouched.
 - Reads `DEEPSEEK_API_KEY` from your **Windows User environment** (falling back
@@ -76,6 +76,7 @@ npx vsce package
 | `Claude Code Switcher: Use Official Anthropic` | Switch to Official Anthropic |
 | `Claude Code Switcher: Use DeepSeek API` | Switch to DeepSeek API |
 | `Claude Code Switcher: Set DEEPSEEK_API_KEY…` | Save/update `DEEPSEEK_API_KEY` in Windows User env |
+| `Claude Code Switcher: Refresh DeepSeek Balance` | Fetch the latest balance from `GET /user/balance` |
 
 ## Settings
 
@@ -92,6 +93,9 @@ All settings live under the `claudeDsSwitcher.` prefix.
 | `claudeDsSwitcher.effortLevel` | `""` | Optional `CLAUDE_CODE_EFFORT_LEVEL` override. Leave empty to use Claude Code's effort selector. |
 | `claudeDsSwitcher.autoCompactWindow` | `786432` | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in DeepSeek mode. |
 | `claudeDsSwitcher.promptReloadOnSwitch` | `true` | Show a Reload Window prompt after switching backends. |
+| `claudeDsSwitcher.showBalance` | `true` | Show your DeepSeek API balance in the status bar while DeepSeek mode is active. |
+| `claudeDsSwitcher.balanceRefreshMinutes` | `5` | Auto-refresh interval in minutes while DeepSeek mode is active (`0` disables auto-refresh). |
+| `claudeDsSwitcher.balanceApiUrl` | `https://api.deepseek.com/user/balance` | Official DeepSeek balance API endpoint. |
 
 ## How it works
 

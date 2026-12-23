@@ -2,7 +2,7 @@
   "name": "claude-ds-switcher",
   "displayName": "Claude Code Switcher",
   "description": "One-click status bar switcher for the official Claude Code extension: toggle between Official Anthropic and DeepSeek API.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "claude-ds",
   "license": "MIT",
   "repository": {
@@ -51,6 +51,10 @@
       {
         "command": "claudeDsSwitcher.setApiKey",
         "title": "Claude Code Switcher: Set DEEPSEEK_API_KEY…"
+      },
+      {
+        "command": "claudeDsSwitcher.refreshBalance",
+        "title": "Claude Code Switcher: Refresh DeepSeek Balance"
       }
     ],
     "configuration": {
@@ -100,6 +104,22 @@
           "type": "boolean",
           "default": true,
           "description": "Show a Reload Window prompt after switching backends so running Claude Code sessions pick up the change."
+        },
+        "claudeDsSwitcher.showBalance": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show your DeepSeek API balance in the status bar while DeepSeek mode is active (uses GET /user/balance with DEEPSEEK_API_KEY)."
+        },
+        "claudeDsSwitcher.balanceRefreshMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "description": "How often to refresh DeepSeek balance in minutes while DeepSeek mode is active. Set to 0 to disable auto-refresh."
+        },
+        "claudeDsSwitcher.balanceApiUrl": {
+          "type": "string",
+          "default": "https://api.deepseek.com/user/balance",
+          "description": "Official DeepSeek balance API endpoint."
         }
       }
     }

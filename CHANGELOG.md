@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-23
+
+### Added
+
+- Live DeepSeek balance in the status bar while DeepSeek mode is active (`GET /user/balance` using `DEEPSEEK_API_KEY`, zero runtime dependencies).
+- Rich Markdown tooltip with per-currency balance breakdown (`topped_up` / `granted`), local **Spent today** tracker (handles mid-day top-ups and resets each local day), and last update time.
+- Command `Claude Code Switcher: Refresh DeepSeek Balance` and corresponding QuickPick entry.
+- Settings: `claudeDsSwitcher.showBalance`, `claudeDsSwitcher.balanceRefreshMinutes`, and `claudeDsSwitcher.balanceApiUrl`.
+- Mocked `https` unit tests in `scripts/test.js` covering balance fetching, refresh, daily spend delta, top-ups, and date rollover.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added

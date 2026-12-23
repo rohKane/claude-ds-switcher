@@ -13,6 +13,10 @@
 
 const vscode = require('vscode');
 const { execFile } = require('child_process');
+const https = require('https');
+const http = require('http');
+
+const BALANCE_HISTORY_KEY = 'claudeDsSwitcher.balanceHistory';
 
 const MANAGED_ENV_KEYS = new Set([
   'ANTHROPIC_BASE_URL',
@@ -132,6 +136,127 @@ async function promptReloadIfEnabled(label) {
   }
 }
 
+/* ----------------------------- balance helpers --------------------------- */
+
+function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatCurrency(currency, value) {
+  const num = Number(value);
+  const amount = Number.isFinite(num) ? num.toFixed(2) : String(value || '0.00');
+  if (currency === 'USD') return `$${amount}`;
+  if (currency === 'CNY') return `¥${amount}`;
+  return `${currency} ${amount}`;
+}
+
+function parseBalanceInfos(balanceInfos) {
+  if (!Array.isArray(balanceInfos)) return [];
+  return balanceInfos
+    .filter(info => info && typeof info.currency === 'string')
+    .map(info => ({
+      currency: info.currency.toUpperCase(),
+      total: Number(info.total_balance) || 0,
+      granted: Number(info.granted_balance) || 0,
+      toppedUp: Number(info.topped_up_balance) || 0,
+    }));
+}
+
+function formatBalanceSummary(balanceInfos) {
+  const infos = parseBalanceInfos(balanceInfos);
+  if (infos.length === 0) return '';
+  const nonZero = infos.filter(i => i.total > 0);
+  const chosen = nonZero.length > 0 ? nonZero : [infos[0]];
+  return chosen.map(i => formatCurrency(i.currency, i.total)).join(' + ');
+}
+
+function formatSpentSummary(spentByCurrency) {
+  if (!spentByCurrency || typeof spentByCurrency !== 'object') return '';
+  const parts = Object.entries(spentByCurrency)
+    .filter(([, amount]) => Number(amount) > 0.0001)
+    .map(([currency, amount]) => formatCurrency(currency, amount));
+  return parts.join(' + ');
+}
+
+function updateSpendTracker(prevHistory, balanceInfos, dateKey = getLocalDateKey()) {
+  const infos = parseBalanceInfos(balanceInfos);
+  const current = {};
+  for (const info of infos) {
+    current[info.currency] = info.total;
+  }
+
+  const sameDay = prevHistory && prevHistory.date === dateKey;
+  const prevLast = sameDay && prevHistory.last && typeof prevHistory.last === 'object' ? prevHistory.last : {};
+  const spent = sameDay && prevHistory.spent && typeof prevHistory.spent === 'object' ? { ...prevHistory.spent } : {};
+
+  if (sameDay) {
+    for (const [currency, nowVal] of Object.entries(current)) {
+      if (Object.prototype.hasOwnProperty.call(prevLast, currency)) {
+        const diff = prevLast[currency] - nowVal;
+        if (diff > 0) {
+          spent[currency] = Math.round(((Number(spent[currency]) || 0) + diff) * 10000) / 10000;
+        }
+      }
+    }
+  }
+
+  return {
+    date: dateKey,
+    last: current,
+    spent,
+  };
+}
+
+function fetchDeepSeekBalance(apiKey, apiUrl) {
+  return new Promise((resolve, reject) => {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(apiUrl || 'https://api.deepseek.com/user/balance');
+    } catch (err) {
+      return reject(new Error(`Invalid balanceApiUrl: ${err.message}`));
+    }
+
+    const client = parsedUrl.protocol === 'http:' ? http : https;
+    const req = client.get(
+      parsedUrl,
+      {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        timeout: 10000,
+      },
+      res => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            return reject(new Error(`HTTP ${res.statusCode}`));
+          }
+          try {
+            const json = JSON.parse(body);
+            if (!json || !Array.isArray(json.balance_infos)) {
+              return reject(new Error('Unexpected response format'));
+            }
+            resolve(json);
+          } catch (err) {
+            reject(new Error(`Invalid JSON: ${err.message}`));
+          }
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Request timed out'));
+    });
+    req.on('error', err => reject(err));
+  });
+}
+
 /* ----------------------------- switch actions ---------------------------- */
 
 async function setApiKeyInteractive() {
@@ -148,6 +273,9 @@ async function setApiKeyInteractive() {
     await writeUserEnvVar('DEEPSEEK_API_KEY', trimmed);
     process.env.DEEPSEEK_API_KEY = trimmed;
     vscode.window.showInformationMessage('Saved DEEPSEEK_API_KEY to Windows User environment variables.');
+    if (detectMode() === 'deepseek' && getSwitcherConfig().get('showBalance', true)) {
+      refreshBalance({ silent: true });
+    }
     return trimmed;
   } catch (err) {
     vscode.window.showErrorMessage(`Failed to save DEEPSEEK_API_KEY: ${err.message}`);
@@ -164,6 +292,7 @@ async function switchToOfficial() {
     vscode.ConfigurationTarget.Global
   );
   await claudeCfg.update('disableLoginPrompt', undefined, vscode.ConfigurationTarget.Global);
+  stopBalanceTimer();
   updateStatusBar();
   await promptReloadIfEnabled('Official Anthropic');
 }
@@ -187,6 +316,7 @@ async function switchToDeepSeek() {
   await claudeCfg.update('environmentVariables', next, vscode.ConfigurationTarget.Global);
   await claudeCfg.update('disableLoginPrompt', true, vscode.ConfigurationTarget.Global);
   updateStatusBar();
+  syncBalancePolling();
   await promptReloadIfEnabled('DeepSeek API');
 }
 
@@ -198,9 +328,121 @@ async function toggleMode() {
   }
 }
 
+/* ----------------------------- balance state ----------------------------- */
+
+let extensionContext = null;
+let balanceTimer = null;
+let balanceState = {
+  data: null,
+  history: null,
+  error: null,
+  updatedAt: null,
+  loading: false,
+};
+
+function loadBalanceHistory() {
+  if (!extensionContext || !extensionContext.globalState) return null;
+  return extensionContext.globalState.get(BALANCE_HISTORY_KEY, null);
+}
+
+async function saveBalanceHistory(history) {
+  if (!extensionContext || !extensionContext.globalState) return;
+  await extensionContext.globalState.update(BALANCE_HISTORY_KEY, history);
+}
+
+function stopBalanceTimer() {
+  if (balanceTimer) {
+    clearInterval(balanceTimer);
+    balanceTimer = null;
+  }
+}
+
+function syncBalancePolling() {
+  stopBalanceTimer();
+  const cfg = getSwitcherConfig();
+  const showBalance = Boolean(cfg.get('showBalance', true));
+  const mode = detectMode();
+  if (!showBalance || mode !== 'deepseek') {
+    updateStatusBar();
+    return;
+  }
+
+  refreshBalance({ silent: true });
+  const minutes = Number(cfg.get('balanceRefreshMinutes', 5));
+  if (Number.isFinite(minutes) && minutes > 0) {
+    balanceTimer = setInterval(() => {
+      if (detectMode() === 'deepseek' && getSwitcherConfig().get('showBalance', true)) {
+        refreshBalance({ silent: true });
+      }
+    }, Math.max(1, minutes) * 60 * 1000);
+    if (typeof balanceTimer.unref === 'function') balanceTimer.unref();
+  }
+}
+
+async function refreshBalance(options = {}) {
+  const silent = options.silent !== false;
+  if (balanceState.loading) return balanceState.data;
+
+  const apiKey = await resolveDeepSeekKey();
+  if (!apiKey) {
+    balanceState.error = 'DEEPSEEK_API_KEY not set';
+    balanceState.loading = false;
+    updateStatusBar();
+    if (!silent) {
+      vscode.window.showWarningMessage('DEEPSEEK_API_KEY is not set in your environment.');
+    }
+    return null;
+  }
+
+  const apiUrl = String(getSwitcherConfig().get('balanceApiUrl', 'https://api.deepseek.com/user/balance')).trim();
+  balanceState.loading = true;
+  updateStatusBar();
+
+  try {
+    const data = await fetchDeepSeekBalance(apiKey, apiUrl);
+    const prevHistory = balanceState.history || loadBalanceHistory();
+    const nextHistory = updateSpendTracker(prevHistory, data.balance_infos);
+    balanceState = {
+      data,
+      history: nextHistory,
+      error: null,
+      updatedAt: new Date(),
+      loading: false,
+    };
+    await saveBalanceHistory(nextHistory);
+    updateStatusBar();
+    if (!silent) {
+      const summary = formatBalanceSummary(data.balance_infos) || 'No balance info';
+      const spent = formatSpentSummary(nextHistory.spent);
+      vscode.window.showInformationMessage(
+        spent ? `DeepSeek balance: ${summary} (spent today: ${spent})` : `DeepSeek balance: ${summary}`
+      );
+    }
+    return data;
+  } catch (err) {
+    balanceState.error = err.message || 'Failed to fetch balance';
+    balanceState.loading = false;
+    updateStatusBar();
+    if (!silent) {
+      vscode.window.showErrorMessage(`Failed to refresh DeepSeek balance: ${balanceState.error}`);
+    }
+    return null;
+  }
+}
+
+/* ------------------------------- picker UI ------------------------------- */
+
 async function showPicker() {
   const current = detectMode();
   const model = String(getSwitcherConfig().get('model', '') || '').trim() || 'UI selector';
+  const balanceSummary = balanceState.data ? formatBalanceSummary(balanceState.data.balance_infos) : '';
+  const spentSummary = balanceState.history ? formatSpentSummary(balanceState.history.spent) : '';
+  const balanceDetail = balanceSummary
+    ? `Balance: ${balanceSummary}${spentSummary ? ` · Spent today: ${spentSummary}` : ''}`
+    : balanceState.error
+      ? `Last error: ${balanceState.error}`
+      : 'Fetch current balance from GET /user/balance using DEEPSEEK_API_KEY.';
+
   const items = [
     {
       label: `${current === 'official' ? '$(check) ' : ''}Official Anthropic`,
@@ -210,9 +452,15 @@ async function showPicker() {
     },
     {
       label: `${current === 'deepseek' ? '$(check) ' : ''}DeepSeek API`,
-      description: current === 'deepseek' ? 'Active' : model,
+      description: current === 'deepseek' ? (balanceSummary ? `Active · ${balanceSummary}` : 'Active') : model,
       detail: 'Points official Claude Code at DeepSeek using DEEPSEEK_API_KEY from User env.',
       action: 'deepseek',
+    },
+    {
+      label: '$(refresh) Refresh DeepSeek Balance',
+      description: balanceSummary || '',
+      detail: balanceDetail,
+      action: 'refreshBalance',
     },
     {
       label: '$(key) Set DEEPSEEK_API_KEY…',
@@ -223,7 +471,7 @@ async function showPicker() {
     {
       label: '$(gear) Configure Switcher Settings',
       description: '',
-      detail: 'Customize DeepSeek base URL and default model mappings.',
+      detail: 'Customize DeepSeek base URL, balance refresh, and model mappings.',
       action: 'settings',
     },
   ];
@@ -233,6 +481,7 @@ async function showPicker() {
   if (!pick) return;
   if (pick.action === 'official') await switchToOfficial();
   else if (pick.action === 'deepseek') await switchToDeepSeek();
+  else if (pick.action === 'refreshBalance') await refreshBalance({ silent: false });
   else if (pick.action === 'key') await setApiKeyInteractive();
   else if (pick.action === 'settings') {
     await vscode.commands.executeCommand('workbench.action.openSettings', 'claudeDsSwitcher');
@@ -243,13 +492,63 @@ async function showPicker() {
 
 let statusItem = null;
 
+function buildDeepSeekTooltip(model) {
+  const lines = [`**Claude Code: DeepSeek API** (${model})`];
+  if (balanceState.data) {
+    const infos = parseBalanceInfos(balanceState.data.balance_infos);
+    if (infos.length > 0) {
+      lines.push('');
+      for (const info of infos) {
+        const total = formatCurrency(info.currency, info.total);
+        const topped = formatCurrency(info.currency, info.toppedUp);
+        const granted = formatCurrency(info.currency, info.granted);
+        if (info.granted > 0) {
+          lines.push(`Balance (${info.currency}): **${total}** (topped up: ${topped}, granted: ${granted})`);
+        } else {
+          lines.push(`Balance (${info.currency}): **${total}**`);
+        }
+      }
+    }
+    const spent = balanceState.history ? formatSpentSummary(balanceState.history.spent) : '';
+    if (spent) {
+      lines.push(`Spent today: **${spent}**`);
+    }
+    if (balanceState.data.is_available === false) {
+      lines.push('', 'Warning: DeepSeek reports account balance is unavailable.');
+    }
+    if (balanceState.updatedAt) {
+      lines.push(`Updated: ${balanceState.updatedAt.toLocaleTimeString()}`);
+    }
+  } else if (balanceState.error) {
+    lines.push('', `Balance error: ${balanceState.error}`);
+  } else if (balanceState.loading) {
+    lines.push('', 'Fetching DeepSeek balance…');
+  }
+  lines.push('', 'Click to switch backend or refresh balance.');
+
+  if (typeof vscode.MarkdownString === 'function') {
+    return new vscode.MarkdownString(lines.join('\n\n'));
+  }
+  return lines.join('\n').replace(/\*\*/g, '');
+}
+
 function updateStatusBar() {
   if (!statusItem) return;
   const mode = detectMode();
   if (mode === 'deepseek') {
     const model = String(getSwitcherConfig().get('model', '') || '').trim() || 'UI selector';
-    statusItem.text = '$(globe) Claude: DeepSeek';
-    statusItem.tooltip = `Claude Code is using DeepSeek API (${model}).\nClick to switch backend.`;
+    const showBalance = Boolean(getSwitcherConfig().get('showBalance', true));
+    let suffix = '';
+    if (showBalance) {
+      if (balanceState.data) {
+        const summary = formatBalanceSummary(balanceState.data.balance_infos);
+        if (summary) suffix = ` · ${summary}`;
+      } else if (balanceState.error) {
+        suffix = ' · $(warning)';
+      }
+    }
+    statusItem.text = `$(globe) Claude: DeepSeek${suffix}`;
+    statusItem.tooltip = buildDeepSeekTooltip(model);
     statusItem.backgroundColor = undefined;
   } else {
     statusItem.text = '$(sparkle) Claude: Official';
@@ -262,30 +561,50 @@ function updateStatusBar() {
 /* ------------------------------ lifecycle -------------------------------- */
 
 function activate(context) {
+  extensionContext = context;
+  balanceState.history = loadBalanceHistory();
+
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusItem.command = 'claudeDsSwitcher.pick';
   updateStatusBar();
 
   context.subscriptions.push(
     statusItem,
+    { dispose: stopBalanceTimer },
     vscode.commands.registerCommand('claudeDsSwitcher.pick', showPicker),
     vscode.commands.registerCommand('claudeDsSwitcher.toggle', toggleMode),
     vscode.commands.registerCommand('claudeDsSwitcher.useOfficial', switchToOfficial),
     vscode.commands.registerCommand('claudeDsSwitcher.useDeepSeek', switchToDeepSeek),
     vscode.commands.registerCommand('claudeDsSwitcher.setApiKey', setApiKeyInteractive),
+    vscode.commands.registerCommand('claudeDsSwitcher.refreshBalance', () => refreshBalance({ silent: false })),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('claudeCode.environmentVariables') || e.affectsConfiguration('claudeDsSwitcher')) {
         updateStatusBar();
+        syncBalancePolling();
       }
     })
   );
+
+  syncBalancePolling();
 }
 
-function deactivate() {}
+function deactivate() {
+  stopBalanceTimer();
+}
 
 module.exports = {
   activate,
   deactivate,
   // exported for unit tests
-  _internal: { MANAGED_ENV_KEYS, detectMode, buildDeepSeekEntries, stripManagedKeys },
+  _internal: {
+    MANAGED_ENV_KEYS,
+    detectMode,
+    buildDeepSeekEntries,
+    stripManagedKeys,
+    formatCurrency,
+    formatBalanceSummary,
+    formatSpentSummary,
+    updateSpendTracker,
+    refreshBalance,
+  },
 };
