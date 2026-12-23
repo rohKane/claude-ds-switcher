@@ -14,6 +14,16 @@ no extra runtime dependencies.
 
 ---
 
+## Preview
+
+**Status bar** (showing live DeepSeek balance):
+
+![Status bar preview](assets/status-bar.png)
+
+**QuickPick menu**:
+
+![QuickPick menu preview](assets/quick-pick.png)
+
 ## What it does
 
 - Adds a status-bar item (bottom right) showing the active backend:
