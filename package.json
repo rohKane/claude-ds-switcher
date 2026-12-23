@@ -1,5 +1,5 @@
 {
-  "name": "claude-deepseek-switcher",
+  "name": "claude-code-deepseek-switcher",
   "displayName": "Claude Code Switcher (DeepSeek)",
   "description": "One-click status bar switcher for official Claude Code: toggle between Anthropic and DeepSeek API, with live balance, daily spend tracking, and model mapping.",
   "version": "0.2.2",
