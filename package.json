@@ -1,6 +1,6 @@
 {
   "name": "claude-ds-switcher",
-  "displayName": "Claude Code Switcher",
+  "displayName": "Claude Code Switcher (DeepSeek)",
   "description": "One-click status bar switcher for the official Claude Code extension: toggle between Official Anthropic and DeepSeek API.",
   "version": "0.2.0",
   "publisher": "claude-ds",
