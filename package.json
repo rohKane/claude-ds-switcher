@@ -1,0 +1,107 @@
+{
+  "name": "claude-ds-switcher",
+  "displayName": "Claude Code Switcher",
+  "description": "One-click status bar switcher for the official Claude Code extension: toggle between Official Anthropic and DeepSeek API.",
+  "version": "0.1.0",
+  "publisher": "claude-ds",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rohKane/claude-ds-switcher"
+  },
+  "homepage": "https://github.com/rohKane/claude-ds-switcher#readme",
+  "bugs": {
+    "url": "https://github.com/rohKane/claude-ds-switcher/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude-code",
+    "deepseek",
+    "switcher",
+    "status-bar"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "claudeDsSwitcher.pick",
+        "title": "Claude Code Switcher: Switch Backend…"
+      },
+      {
+        "command": "claudeDsSwitcher.toggle",
+        "title": "Claude Code Switcher: Toggle Official / DeepSeek"
+      },
+      {
+        "command": "claudeDsSwitcher.useOfficial",
+        "title": "Claude Code Switcher: Use Official Anthropic"
+      },
+      {
+        "command": "claudeDsSwitcher.useDeepSeek",
+        "title": "Claude Code Switcher: Use DeepSeek API"
+      },
+      {
+        "command": "claudeDsSwitcher.setApiKey",
+        "title": "Claude Code Switcher: Set DEEPSEEK_API_KEY…"
+      }
+    ],
+    "configuration": {
+      "title": "Claude Code Switcher",
+      "properties": {
+        "claudeDsSwitcher.baseUrl": {
+          "type": "string",
+          "default": "https://api.deepseek.com/anthropic",
+          "description": "Anthropic-compatible base URL for DeepSeek."
+        },
+        "claudeDsSwitcher.model": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override for ANTHROPIC_MODEL when DeepSeek mode is active. Leave empty so Claude Code's model selector persists your choice."
+        },
+        "claudeDsSwitcher.opusModel": {
+          "type": "string",
+          "default": "deepseek-v4-pro[1m]",
+          "description": "Value for ANTHROPIC_DEFAULT_OPUS_MODEL when DeepSeek mode is active."
+        },
+        "claudeDsSwitcher.sonnetModel": {
+          "type": "string",
+          "default": "deepseek-flash[1m]",
+          "description": "Value for ANTHROPIC_DEFAULT_SONNET_MODEL when DeepSeek mode is active."
+        },
+        "claudeDsSwitcher.haikuModel": {
+          "type": "string",
+          "default": "deepseek-flash",
+          "description": "Value for ANTHROPIC_DEFAULT_HAIKU_MODEL when DeepSeek mode is active."
+        },
+        "claudeDsSwitcher.subagentModel": {
+          "type": "string",
+          "default": "deepseek-flash",
+          "description": "Value for CLAUDE_CODE_SUBAGENT_MODEL when DeepSeek mode is active."
+        },
+        "claudeDsSwitcher.effortLevel": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override for CLAUDE_CODE_EFFORT_LEVEL when DeepSeek mode is active. Leave empty so Claude Code's effort selector persists your choice."
+        },
+        "claudeDsSwitcher.autoCompactWindow": {
+          "type": "string",
+          "default": "786432",
+          "description": "Value for CLAUDE_CODE_AUTO_COMPACT_WINDOW when DeepSeek mode is active."
+        },
+        "claudeDsSwitcher.promptReloadOnSwitch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a Reload Window prompt after switching backends so running Claude Code sessions pick up the change."
+        }
+      }
+    }
+  }
+}

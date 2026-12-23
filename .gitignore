@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+*.vsix
+out/
+dist/
+
+# VS Code / editor
+.vscode-test/
+.vscode/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
